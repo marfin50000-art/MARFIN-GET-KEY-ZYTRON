@@ -3,10 +3,11 @@ package com.marfin.zytron.activator;
 import android.app.Activity;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.widget.*;
-import android.content.Intent;
 import org.json.JSONObject;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -18,20 +19,24 @@ public class MainActivity extends Activity {
 
     private EditText keyInput;
     private TextView status;
+    private Button activate;
 
     private final String API =
         "https://marfin-get-key-zytron.vercel.app/api/activate";
 
     private final String APP_ID = "zytron";
+    private SharedPreferences prefs;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        prefs = getSharedPreferences("marfin_license", MODE_PRIVATE);
+
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(30, 50, 30, 30);
         layout.setGravity(Gravity.CENTER);
+        layout.setPadding(30, 40, 30, 40);
         layout.setBackgroundColor(Color.rgb(13, 10, 20));
 
         TextView title = new TextView(this);
@@ -48,30 +53,40 @@ public class MainActivity extends Activity {
         keyInput.setHintTextColor(Color.GRAY);
         layout.addView(keyInput);
 
-        Button activate = new Button(this);
+        activate = new Button(this);
         activate.setText("AKTIFKAN KEY");
         layout.addView(activate);
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
         status.setGravity(Gravity.CENTER);
-        status.setText("Silakan masukkan key.");
+        status.setPadding(0, 20, 0, 0);
         layout.addView(status);
 
         setContentView(layout);
 
-        activate.setOnClickListener(v -> activateKey());
+        activate.setOnClickListener(v -> {
+            String key = keyInput.getText().toString().trim();
+            if (key.isEmpty()) {
+                status.setText("Masukkan key terlebih dahulu.");
+                return;
+            }
+            verifyKey(key);
+        });
+
+        String savedKey = prefs.getString("key", "");
+
+        if (!savedKey.isEmpty()) {
+            keyInput.setText(savedKey);
+            verifyKey(savedKey);
+        } else {
+            status.setText("Silakan masukkan key.");
+        }
     }
 
-    private void activateKey() {
-        String key = keyInput.getText().toString().trim();
-
-        if (key.isEmpty()) {
-            status.setText("Masukkan key terlebih dahulu.");
-            return;
-        }
-
-        status.setText("Memeriksa key...");
+    private void verifyKey(String key) {
+        activate.setEnabled(false);
+        status.setText("Memeriksa key ke server...");
 
         new Thread(() -> {
             HttpURLConnection connection = null;
@@ -117,31 +132,34 @@ public class MainActivity extends Activity {
                 while ((line = reader.readLine()) != null) {
                     response.append(line);
                 }
-
                 reader.close();
 
                 JSONObject result =
                     new JSONObject(response.toString());
 
-                boolean success = result.optBoolean("ok", false);
+                boolean success = code == 200 &&
+                    result.optBoolean("ok", false);
 
                 runOnUiThread(() -> {
+                    activate.setEnabled(true);
+
                     if (success) {
-                        status.setText("AKTIVASI BERHASIL");
+                        prefs.edit().putString("key", key).apply();
+                        status.setText("KEY AKTIF - MEMBUKA ZYTRON");
                         launchZytron();
                     } else {
+                        prefs.edit().remove("key").apply();
                         status.setText(
-                            result.optString(
-                                "message", "Aktivasi gagal."
-                            )
+                            result.optString("message", "Aktivasi gagal.")
                         );
                     }
                 });
 
             } catch (Exception e) {
-                runOnUiThread(() ->
-                    status.setText("Gagal terhubung ke server.")
-                );
+                runOnUiThread(() -> {
+                    activate.setEnabled(true);
+                    status.setText("Gagal terhubung ke server.");
+                });
             } finally {
                 if (connection != null) {
                     connection.disconnect();
